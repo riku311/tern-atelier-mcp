@@ -1,0 +1,13 @@
+{
+  "name": "tern-atelier-mcp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild model.js --bundle --format=esm --minify --outfile=model.bundle.js"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "3.6.1",
+    "esbuild": "0.28.2",
+    "three": "0.186.0"
+  }
+}

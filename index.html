@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Tern Atelier — Easel</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #101419;
+      color: #e7edf4;
+      margin: 0;
+      padding: 16px;
+      min-height: 100dvh;
+      font: 14px system-ui;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    header,
+    nav,
+    footer {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    header {
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #30404c;
+    }
+    header strong {
+      font-size: 18px;
+      letter-spacing: -0.35px;
+    }
+    header strong span {
+      color: #67dfc9;
+    }
+    #language {
+      margin-left: auto;
+    }
+    #kind {
+      font-size: 12px;
+      border: 1px solid #315453;
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+    b,
+    output {
+      color: #67dfc9;
+      font: 600 14px monospace;
+    }
+    #file {
+      overflow-wrap: anywhere;
+      color: #bbc6d3;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: #202832;
+      border: 1px solid #384455;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover,
+    button.on {
+      background: #144942;
+      border-color: #53cbb9;
+    }
+    .palette {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      padding: 5px;
+    }
+    .palette button {
+      width: 23px;
+      height: 23px;
+      border: 1px solid #8492a2;
+      border-radius: 50%;
+      padding: 0;
+    }
+    .palette button[aria-pressed="true"] {
+      outline: 2px solid white;
+      outline-offset: 2px;
+    }
+    .palette button:hover {
+      transform: scale(1.1);
+    }
+    input {
+      accent-color: #59d9c3;
+      min-width: 45px;
+    }
+    #seek {
+      flex: 1;
+    }
+    main {
+      position: relative;
+      background: #07090e;
+      height: 55dvh;
+      min-height: 150px;
+      flex: 1 0 48dvh;
+      overflow: hidden;
+      border-radius: 8px;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    #ink {
+      cursor: crosshair;
+    }
+    #msg {
+      color: #ffa199;
+    }
+    small {
+      color: #99adbf;
+    }
+    button:disabled {
+      opacity: 0.4;
+    }
+    audio,
+    video {
+      width: 1px;
+      height: 1px;
+      position: absolute;
+      pointer-events: none;
+      opacity: 0;
+    }
+  </style>
+  <header>
+    <strong>Tern Atelier <span>— Easel</span></strong
+    ><b id="kind"></b><span id="file"></span>
+    <select id="language" aria-label="Language">
+      <option value="en">EN</option>
+      <option value="ja">日本語</option>
+      <option value="zh-CN">中文</option>
+    </select>
+  </header>
+  <nav id="tools"></nav>
+  <main><canvas id="scene"></canvas><canvas id="ink"></canvas></main>
+  <nav id="controls"></nav>
+  <footer id="extras"></footer>
+  <small id="help"></small
+  ><span id="msg" role="alert"></span>
+  <script src="review.js"></script>
+</html>

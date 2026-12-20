@@ -1,0 +1,5 @@
+# Private deployment instructions do not belong in release snapshots.
+/.wt.toml export-ignore
+/AGENTS.md export-ignore
+*.sh text eol=lf
+*.py text eol=lf

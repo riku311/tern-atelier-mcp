@@ -1,0 +1,182 @@
+"""Regression checks using only generated files, mocks and loopback."""
+
+import asyncio
+import io
+import os
+import shlex
+import socket
+import struct
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+import layout
+import review
+import server
+import settings
+import sizing
+
+
+class Boundaries(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    k: ""
+                    for k in (*settings.KEYS, "TERN_HTML_ROOT", "TERN_HTML_BASE_URL")
+                },
+            )
+        )
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(review, "BASE", self.root))
+
+    def test_defaults(self):
+        self.assertEqual(settings.host(), "127.0.0.1")
+        token = settings.namespace()
+        self.assertIsNone(settings.report_url(self.root / "index.html"))
+        with self.assertRaises(ValueError):
+            settings.remote("render:/asset.png")
+        os.environ["TERN_REVIEW_HOST"] = "192.0.2.1"
+        self.assertNotEqual(token, settings.namespace())
+        for value in ["0.0.0.0", "::", "bad"]:
+            os.environ["TERN_REVIEW_HOST"] = value
+            with self.assertRaises(ValueError):
+                settings.host()
+
+    def test_paths(self):
+        for path in ["../outside", "/one/../two", "//server/name", "/a\nb"]:
+            with self.assertRaises(ValueError):
+                settings.absolute(path)
+        with self.assertRaises(ValueError), server.locked("../other"):
+            pass
+        os.environ["TERN_EXCLUDED_ROOTS"] = str(self.root / "private")
+        denied = self.root / "private"
+        denied.mkdir()
+        target = denied / "asset.png"
+        target.touch()
+        link = self.root / "shortcut.png"
+        link.symlink_to(target)
+        with self.assertRaises(ValueError):
+            review.manifest([str(link)])
+        with self.assertRaises(OSError):
+            review.manifest([str(self.root / "missing.png")])
+
+    def test_remote(self):
+        os.environ["TERN_REMOTE_HOSTS"] = "render, other"
+        for bad in [
+            "-flag:/a.png",
+            "someone:/a.png",
+            "user@render:/a.png",
+            "render:relative",
+            "render:/a/../b",
+        ]:
+            with self.assertRaises(ValueError):
+                settings.remote(bad)
+        file = self.root / "A 'test' $file.png"
+        file.write_bytes(b"fixture")
+        name = "render:" + str(file)
+        with (
+            patch(
+                "review.subprocess.check_output", return_value=str(file) + "\n"
+            ) as ssh,
+            patch("review.subprocess.run") as rsync,
+        ):
+            os.environ["TERN_SHARED_ROOTS"] = str(self.root)
+            self.assertEqual(review.sync_remote(name, self.root), str(file))
+            rsync.assert_not_called()
+            self.assertEqual(shlex.split(ssh.call_args.args[0][-1])[-1], str(file))
+            os.environ["TERN_SHARED_ROOTS"] = ""
+            rsync.side_effect = lambda argv, **kw: Path(argv[-1]).touch()
+            review.sync_remote(name, self.root)
+            argv = rsync.call_args.args[0]
+            self.assertEqual(argv[-2], name)
+            self.assertIn("-st", argv)
+
+    def test_html(self):
+        os.environ.update(
+            TERN_HTML_ROOT=str(self.root),
+            TERN_HTML_BASE_URL="https://example.test/files",
+        )
+        self.assertEqual(
+            settings.report_url(self.root / "x #%.html"),
+            "https://example.test/files/x%20%23%25.html",
+        )
+        self.assertIsNone(settings.report_url(self.root.parent / "outside.html"))
+        os.environ["TERN_HTML_BASE_URL"] = "file:///tmp"
+        with self.assertRaises(ValueError):
+            settings.report_url(self.root / "x.html")
+
+    def test_protocol(self):
+        for data in [b"", struct.pack("<I", 4) + b"x", struct.pack("<I", 100000000)]:
+            with self.assertRaises((ConnectionError, ValueError)):
+                layout.receive(io.BytesIO(data))
+        with (
+            patch("layout.socket.socket"),
+            patch(
+                "layout.exchange", return_value=layout.pb.Welcome(version=88)
+            ) as exchange,
+        ):
+            with self.assertRaisesRegex(ValueError, "Unsupported"), layout.layout():
+                pass
+            self.assertEqual(exchange.call_count, 1)
+
+    def test_disconnect(self):
+        a, b = socket.socketpair()
+        reader = a.makefile("rb")
+        with patch.object(sizing, "_holder", a):
+            thread = threading.Thread(
+                target=sizing.watch, args=(a, reader), daemon=True
+            )
+            thread.start()
+            b.close()
+            thread.join(2)
+            self.assertFalse(thread.is_alive())
+            self.assertIsNone(sizing._holder)
+            self.assertTrue(reader.closed)
+            self.assertEqual(a.fileno(), -1)
+
+    def test_http(self):
+        async def exercise():
+            path = self.root / "audio.wav"
+            path.write_bytes(b"invalid")
+            m = review.manifest([str(path)])
+            review.write(self.root, "media.json", m)
+            app = review.app(self.root)
+            app.state.last = 0
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test/" + m["id"] + "/",
+            ) as c:
+                self.assertEqual((await c.get("meta")).status_code, 422)
+                self.assertEqual((await c.get("loop.wav?a=nan&b=4")).status_code, 400)
+                self.assertEqual((await c.get("other.txt")).status_code, 404)
+                self.assertEqual(app.state.last, 0)
+                self.assertEqual(
+                    (await c.get("0", headers={"Range": "bytes=1-3"})).content, b"nva"
+                )
+                path.rename(self.root / "old")
+                path.symlink_to(self.root / "old")
+                self.assertEqual((await c.get("0")).status_code, 410)
+
+        asyncio.run(exercise())
+
+    def test_idle(self):
+        cache = review.cache(self.root)
+        cache.mkdir(parents=True)
+        stale = cache / ("a" * 64 + ".png")
+        stale.touch()
+        user = cache / "keep.png"
+        user.touch()
+        asyncio.run(asyncio.wait_for(review.serve(self.root, idle_seconds=0.2), 4))
+        self.assertFalse(stale.exists())
+        self.assertTrue(user.exists())
+        self.assertFalse((self.root / "port.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

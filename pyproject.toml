@@ -1,0 +1,15 @@
+[project]
+name = "tern-atelier-mcp"
+version = "0.7.5"
+license = "MIT"
+description = "Shared Tern terminal and media review tools for MCP clients"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.20,<2",
+    "protobuf>=7.35.1,<8",
+    "starlette>=0.49",
+    "uvicorn>=0.34",
+]
+
+[tool.ruff]
+extend-exclude = ["layout_wire_pb2.py"]

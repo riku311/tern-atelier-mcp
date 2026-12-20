@@ -1,0 +1,18 @@
+// Compatible subset of stencil-hq/tern app/tern/proto/daemon.proto, protocol 87.
+syntax = "proto3";
+package t3tern;
+message Hello { uint32 version = 1; int32 kind = 3; }
+message Inspect { uint64 id = 1; }
+message Swap { uint64 id = 1; uint64 base = 2; string json = 3; }
+message Focus {}
+message Resize { uint64 pane = 1; uint32 cols = 2; uint32 rows = 3; uint32 width = 4; uint32 height = 5; }
+message Subscribe { uint32 events = 1; }
+message Request { Hello hello = 1; Resize resize = 4; Focus focus = 9; Inspect inspect = 15; Subscribe subscribe = 21; Swap swap = 74; }
+message Welcome { uint32 version = 7; }
+message Client { uint64 conn = 1; int32 kind = 3; string window = 5; }
+message Pane { uint64 pane = 1; string program = 2; uint32 cols = 5; uint32 rows = 6; uint32 width = 7; uint32 height = 8; optional sint32 exited = 9; bool hibernated = 17; }
+message Snapshot { uint64 id = 1; string layout = 2; repeated Pane panes = 3; repeated Client clients = 4; uint64 revision = 5; }
+message Connection { Client client = 1; }
+message Event { Connection joined = 1; Connection left = 2; Resize resized = 4; }
+message Result { uint64 id = 1; bool swapped = 2; uint64 revision = 3; }
+message Reply { Welcome welcome = 1; Snapshot inspect = 11; Event event = 16; Result result = 61; }

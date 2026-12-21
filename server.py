@@ -19,6 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 import layout
 import review
+import review_sync
 import settings
 from settings import TERN, report_url
 
@@ -392,14 +393,34 @@ def tern_input(
     return {"pane": pane, "sent": True, "enter": enter}
 
 
+def pane_visibility(session, pane):
+    """Read Tern's active tab and pane after a focus request."""
+    # A native browser can reclaim the previous tab shortly after the CLI
+    # acknowledges the switch. Give the desktop one round trip, never refocus.
+    time.sleep(0.25)
+    current = lookup(session)
+    if current and current["shown"]:
+        for tab in current["tabs"]:
+            if not tab["shown"]:
+                continue
+            for block in tab["blocks"]:
+                if str(block["id"]) == pane:
+                    return {"shown": True, "focused": bool(block["focused"])}
+    return {
+        "shown": False,
+        "focused": False,
+        "focus_hint": "The target tab is hidden. If a browser is holding focus, click its address bar once, then select the target tab.",
+    }
+
+
 @mcp.tool()
 def tern_show(session: str = "", pane: str = "") -> dict[str, Any]:
-    """Focus a specific pane on the shared Tern window, only at user request."""
+    """Focus a pane on user request. Check shown/focused before reporting success."""
     session = resolve(session)
     pane = pane or primary(session)
     check(session, pane)
     cli("focus", pane)
-    return {"session": session, "pane": pane}
+    return {"session": session, "pane": pane, **pane_visibility(session, pane)}
 
 
 def browser_op(op, **kw):
@@ -1095,10 +1116,12 @@ def tern_review(
     camera: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Tern Atelier — Easel (イーゼル / 共同レビュー / 媒体审阅). Review media together in Tern.
-    Open 1–32 images for comparison, one video, audio file, GLB or VRM with action="open"
+    Open 1–32 images for comparison, 1–2 videos, 1–8 audio takes, or one GLB/VRM with action="open"
     and paths (absolute host paths or configured alias:/ paths). For "this mark" or
-    "this frame", use state before reopening: read annotations, picks, frameTime,
-    A–B selection and camera. Capture returns a PNG path in png (annotated, raw or view).
+    "this frame", use state before reopening: read annotation hits, picks, frameTime,
+    A–B selection, activeTake, selectedTakes, markers and camera. Capture returns a PNG path in png (annotated, raw or view).
+    State reads the worker's latest snapshot even with no GUI. Capture, camera
+    and reload need a viewer. Open starts a fresh review, even for the same paths.
     Reload after replacing the same files to keep the view. Default slot is last opened:
     main for images/video, audio and model3d share a tab. Only pass camera with state
     when asked to restore a 3D view.
@@ -1143,7 +1166,16 @@ def tern_review(
         view = json.loads(record.read_text())
         pane = view["pane"]
         block = int(pane)
-        check(name, pane)
+        target = check(name, pane)
+        snapshot = None
+        if (
+            action in ("state", "capture")
+            and camera is None
+            and target.get("browser") == view["url"]
+        ):
+            snapshot = review_sync.read_snapshot(root, view["url"])
+            if snapshot and action == "state":
+                return {**snapshot["state"], **view, "slot": slot}
 
         def evaluate(expr):
             fn = (
@@ -1164,9 +1196,26 @@ def tern_review(
                 evaluate(
                     "r.pending=true;r.reload().catch(e=>r.fail?r.fail(e):document.getElementById('msg').textContent=String(e)).finally(()=>r.pending=false);return true"
                 )
-            deadline = time.monotonic() + (6 if action in ("open", "reload") else 0)
+            deadline = time.monotonic() + (
+                6 if action in ("open", "reload", "capture") else 0
+            )
+            # A seek or waveform decode may still be pending after opening.
+            # Check readiness and capture within a single browser turn.
+            read = "return r.pending?null:r.state()"
+            if action == "capture":
+                read = (
+                    "if(r.pending || (r.canCapture && !r.canCapture()))return null;"
+                    + (
+                        f"if(!(r.revision >= {snapshot['revision']}))return null;"
+                        if snapshot
+                        else ""
+                    )
+                    + "const state=r.state();r.png=r.capture("
+                    + json.dumps(layer)
+                    + ");return {state,size:r.png.length}"
+                )
             while True:
-                state = evaluate("return r.pending?null:r.state()")
+                state = evaluate(read)
                 if state:
                     break
                 if time.monotonic() >= deadline:
@@ -1175,14 +1224,7 @@ def tern_review(
                     )
                 time.sleep(0.15)
             if action == "capture":
-                snapshot = evaluate(
-                    "const state=r.state();r.png=r.capture("
-                    + json.dumps(layer)
-                    + ");return {state,size:r.png.length}"
-                )
-                if not snapshot:
-                    raise RuntimeError("Review disconnected")
-                state, size = snapshot["state"], snapshot["size"]
+                state, size = state["state"], state["size"]
                 try:
                     if not isinstance(size, int) or not 0 < size <= 128 * 1024 * 1024:
                         raise ValueError("Unsupported PNG size")
@@ -1197,10 +1239,13 @@ def tern_review(
                     review.BASE / "scratch" / "review" / name, data
                 )
                 state["layer"] = layer
-            return {**view, **state, "slot": slot}
         finally:
             with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
                 browser_op("release", block=block)
+        result = {**view, **state, "slot": slot}
+        if action == "open":
+            result.update(pane_visibility(name, pane))
+        return result
 
 
 if __name__ == "__main__":

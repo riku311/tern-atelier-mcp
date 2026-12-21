@@ -1,3 +1,5 @@
+import { createPose } from "./pose.js";
+import { pick } from "./picking.js";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -7,7 +9,60 @@ const el = (id) => document.getElementById(id);
 const scene = new T.Scene();
 const camera = new T.PerspectiveCamera(36, 1, 0.001, 1000);
 let model, orbit, renderer, meta, center, radius, format;
-let refreshInk;
+let refreshInk, pose;
+const key = new T.DirectionalLight(0xfff4e8, 2.4);
+const lighting = { angleDeg: 0, shadows: false, wireframe: false };
+function updateLighting() {
+  const angle = (lighting.angleDeg * Math.PI) / 180;
+  key.position
+    .set(3, 6, 4)
+    .applyAxisAngle(new T.Vector3(0, 1, 0), angle)
+    .multiplyScalar(radius)
+    .add(center);
+  key.target.position.copy(center);
+  key.castShadow = renderer.shadowMap.enabled = lighting.shadows;
+  Object.assign(key.shadow.camera, {
+    left: -radius * 1.4,
+    right: radius * 1.4,
+    top: radius * 1.4,
+    bottom: -radius * 1.4,
+    near: radius,
+    far: radius * 12,
+  });
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.normalBias = radius * 0.003;
+  draw();
+}
+function updateSurface() {
+  model.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.castShadow = obj.receiveShadow = true;
+    for (const mat of [obj.material].flat()) mat.wireframe = lighting.wireframe;
+  });
+  draw();
+}
+function lens(mm) {
+  // 35mm equivalent, 24 mm vertical gate independent of pane width.
+  const fov = 2 * Math.atan(12 / mm);
+  const ratio =
+    Math.tan(T.MathUtils.degToRad(camera.fov) / 2) / Math.tan(fov / 2);
+  const position = camera.position
+    .clone()
+    .sub(orbit.target)
+    .multiplyScalar(ratio)
+    .add(orbit.target);
+  setCamera({
+    ...state().camera,
+    position: position.toArray(),
+    fovDeg: T.MathUtils.radToDeg(fov),
+  });
+}
+function updateLens() {
+  const node = el("lens");
+  if (!node) return;
+  const mm = 12 / Math.tan((camera.fov * Math.PI) / 360);
+  node.value = [24, 35, 50, 85].find((v) => Math.abs(v - mm) < 1e-5) ?? "";
+}
 function draw() {
   renderer.render(scene, camera);
   refreshInk?.();
@@ -44,6 +99,7 @@ function setCamera(c) {
   camera.position.fromArray(c.position);
   orbit.target.fromArray(c.target);
   camera.fov = c.fovDeg;
+  updateLens();
   camera.updateProjectionMatrix();
   orbit.update();
   draw();
@@ -55,7 +111,9 @@ function state() {
     version: 1,
     path: meta.paths[0],
     format,
-    time: null,
+    time: pose?.snapshot().animation?.time ?? null,
+    ...pose?.state(),
+    lighting: { ...lighting },
     selection: null,
     compare: null,
     annotations: [],
@@ -69,7 +127,7 @@ function state() {
     error: el("msg").textContent,
   };
 }
-export async function replace() {
+export async function replace(info) {
   const manager = new T.LoadingManager();
   manager.setURLModifier((url) => {
     if (!/^(blob:|data:)/.test(url))
@@ -91,6 +149,9 @@ export async function replace() {
   if (!Number.isFinite(bounds.radius) || bounds.radius <= 0)
     throw Error("モデルの範囲を取得できません");
   const initial = !model;
+  const saved = pose?.snapshot();
+  pose?.dispose();
+  meta = info;
   if (model) {
     scene.remove(model);
     VRMUtils.deepDispose(model);
@@ -106,6 +167,10 @@ export async function replace() {
     camera.position.distanceTo(center) + radius * 2,
   );
   camera.updateProjectionMatrix();
+  updateLighting();
+  updateSurface();
+  pose = createPose(model, gltf.animations, vrm?.expressionManager, draw);
+  pose.restore(saved);
   if (initial) fit([0.65, 0.32, 1]);
   el("kind").textContent = format;
   draw();
@@ -118,9 +183,7 @@ export async function init(info, ink, overlay) {
   area.replaceChildren(renderer.domElement, ink);
   scene.background = new T.Color(0x19212c);
   scene.add(new T.HemisphereLight(0xf6faff, 0xb8a3a3, 1.75));
-  const key = new T.DirectionalLight(0xfff4e8, 2.4);
-  key.position.set(3, 6, 4);
-  scene.add(key);
+  scene.add(key, key.target);
   const rim = new T.DirectionalLight(0xaacfff, 1.8);
   rim.position.set(-2, 2, -4);
   scene.add(rim);
@@ -136,12 +199,44 @@ export async function init(info, ink, overlay) {
   }
   resize();
   new ResizeObserver(resize).observe(area);
-  await replace();
+  await replace(info);
   el("file").textContent = meta.paths[0].split("/").pop();
   refreshInk = overlay;
-  window.__ternReview = {
+  return {
     state,
+    seekPose(saved) {
+      const animation = saved.animation
+        ? { ...saved.animation, paused: true }
+        : null;
+      pose.restore({ animation, expression: saved.expression });
+    },
+    inspect(saved) {
+      const light = saved.lighting;
+      if (
+        light.angleDeg !== lighting.angleDeg ||
+        light.shadows !== lighting.shadows
+      ) {
+        lighting.angleDeg = light.angleDeg;
+        lighting.shadows = light.shadows;
+        updateLighting();
+      }
+      if (light.wireframe !== lighting.wireframe) {
+        lighting.wireframe = light.wireframe;
+        updateSurface();
+      }
+      this.seekPose(saved);
+      setCamera(saved.camera);
+    },
     setCamera,
+    freeze() {
+      pose.pause();
+      return pose.snapshot();
+    },
+    restore(mark) {
+      pose.restore(mark.pose);
+      setCamera(mark.camera);
+    },
+    pick: (mark) => pick(model, camera, mark),
     capture(layer) {
       draw();
       const src = renderer.domElement;
@@ -170,6 +265,49 @@ export function views(tr) {
     上: [0, 1, 0.0001],
   }))
     button(label, () => fit(dir));
+  const lenses = document.createElement("select");
+  lenses.id = "lens";
+  lenses.setAttribute("aria-label", tr("焦点距離"));
+  lenses.add(new Option(tr("焦点距離"), ""));
+  lenses.options[0].disabled = true;
+  for (const mm of [24, 35, 50, 85]) lenses.add(new Option(mm + " mm", mm));
+  lenses.onchange = () => lens(+lenses.value);
+  el("controls").append(lenses);
+  updateLens();
+  const light = document.createElement("input");
+  light.type = "range";
+  light.min = -180;
+  light.max = 180;
+  light.value = lighting.angleDeg;
+  light.setAttribute("aria-label", tr("ライト"));
+  const caption = document.createElement("label");
+  const angle = document.createElement("output");
+  caption.append(tr("ライト"), light, angle);
+  angle.textContent = lighting.angleDeg + "°";
+  light.oninput = () => {
+    lighting.angleDeg = +light.value;
+    angle.textContent = light.value + "°";
+    updateLighting();
+  };
+  el("controls").append(caption);
+  for (const [k, label] of [
+    ["wireframe", "ワイヤー"],
+    ["shadows", "影"],
+  ]) {
+    const btn = document.createElement("button");
+    btn.textContent = tr(label);
+    const reflect = () => btn.setAttribute("aria-pressed", lighting[k]);
+    btn.onclick = () => {
+      lighting[k] = !lighting[k];
+      reflect();
+      if (k === "shadows") updateLighting();
+      else updateSurface();
+    };
+    reflect();
+    el("controls").append(btn);
+  }
+  el("motion").replaceChildren();
+  pose.controls(el("motion"), tr);
   el("help").textContent = tr(
     "操作で回転・移動 · 注釈番号で描いた視点に戻る   /   Y-up",
   );

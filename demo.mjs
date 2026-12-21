@@ -1,4 +1,4 @@
-// Original static GLB and a minimal VRM 1.0 loader fixture, no external assets.
+// Original self-contained review fixtures for GLB animation and VRM expressions.
 import * as T from "three";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
@@ -24,6 +24,8 @@ function mesh(geo, color, x, y, z) {
       new T.MeshStandardMaterial({ color, metalness: 0.14, roughness: 0.54 }),
     );
   const obj = new T.Mesh(geo, materials.get(color));
+  obj.name = "RoverPart_" + scene.children.length;
+  obj.material.name = "Paint_" + obj.material.color.getHexString();
   obj.position.set(x, y, z);
   scene.add(obj);
   return obj;
@@ -38,7 +40,12 @@ const ivory = 0xf1ece1,
 box(1.58, 1.12, 1.03, 0.28, ivory, 0, 2.15, 0);
 box(1.37, 0.83, 0.28, 0.14, navy, 0, 2.15, 0.43);
 for (let sign of [-1, 1]) {
-  box(0.115, 0.27, 0.08, 0.05, 0x58ffef, 0.31 * sign, 2.2, 0.57);
+  const eye = box(0.115, 0.27, 0.08, 0.05, 0x58ffef, 0.31 * sign, 2.2, 0.57);
+  eye.name = sign < 0 ? "LeftEye" : "RightEye";
+  const closed = eye.geometry.attributes.position.clone();
+  for (let i = 0; i < closed.count; i++) closed.setY(i, closed.getY(i) * 0.1);
+  eye.geometry.morphAttributes.position = [closed];
+  eye.updateMorphTargets();
   ball(0.2, teal, sign * 0.78, 2.1, 0);
   box(0.34, 0.57, 0.39, 0.15, teal, sign * 0.69, 1.17, 0).rotation.z =
     sign * 0.28;
@@ -48,7 +55,7 @@ for (let sign of [-1, 1]) {
 }
 box(0.25, 0.05, 0.045, 0.02, gold, 0, 1.99, 0.573);
 box(0.13, 0.45, 0.12, 0.04, navy, 0, 2.8, 0);
-ball(0.145, gold, 0, 3.02, 0);
+ball(0.145, gold, 0, 3.02, 0).name = "Beacon";
 box(1.03, 0.83, 0.74, 0.2, ivory, 0, 1.16, 0);
 box(0.68, 0.37, 0.08, 0.04, navy, 0, 1.17, 0.368);
 for (let i = 0; i < 4; i++)
@@ -67,6 +74,23 @@ mesh(new T.CylinderGeometry(1.1, 1.15, 0.11, 64), teal, 0, 0, 0);
 mkdirSync("scratch", { recursive: true });
 const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
 writeFileSync("scratch/rover.glb", Buffer.from(glb));
+const clips = ["Pulse", "Sweep"].map(
+  (name, i) =>
+    new T.AnimationClip(name, 2, [
+      new T.VectorKeyframeTrack(
+        i ? "Beacon.position" : "Beacon.scale",
+        [0, 1, 2],
+        i
+          ? [-0.28, 3.02, 0, 0.28, 3.02, 0, -0.28, 3.02, 0]
+          : [1, 1, 1, 1.7, 1.7, 1.7, 1, 1, 1],
+      ),
+    ]),
+);
+const animated = await new GLTFExporter().parseAsync(scene, {
+  binary: true,
+  animations: clips,
+});
+writeFileSync("scratch/motion.glb", Buffer.from(animated));
 const buffer = Buffer.from(glb),
   len = buffer.readUInt32LE(12);
 const json = JSON.parse(buffer.subarray(20, 20 + len));
@@ -102,6 +126,17 @@ json.extensions = {
       licenseUrl: "https://vrm.dev/licenses/1.0/",
     },
     humanoid: { humanBones: bones },
+    expressions: {
+      preset: {
+        blink: {
+          morphTargetBinds: ["LeftEye", "RightEye"].map((name) => ({
+            node: json.nodes.findIndex((n) => n.name === name),
+            index: 0,
+            weight: 1,
+          })),
+        },
+      },
+    },
   },
 };
 let chunk = Buffer.from(JSON.stringify(json));

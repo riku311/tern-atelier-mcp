@@ -1,6 +1,6 @@
 [project]
 name = "tern-atelier-mcp"
-version = "0.7.6"
+version = "0.8.0"
 license = "MIT"
 description = "Shared Tern terminal and media review tools for MCP clients"
 requires-python = ">=3.11"

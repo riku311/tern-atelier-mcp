@@ -26,6 +26,7 @@ from starlette.applications import Starlette
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+import review_sync
 import settings
 
 BASE = Path(__file__).resolve().parent
@@ -37,6 +38,7 @@ FORMATS = {
     "model3d": "glb vrm",
 }
 LIMIT = 32
+SCHEMA_VERSION = review_sync.SCHEMA_VERSION
 
 
 def kind_for(p):
@@ -101,8 +103,12 @@ def manifest(paths, root=None):
     if not 1 <= len(paths) <= 32:
         raise ValueError("Choose 1–32 files")
     kinds = {kind_for(Path(name)) for name in paths}
-    if len(paths) > 1 and kinds != {"image"}:
-        raise ValueError("Only images support multiple files")
+    if len(kinds) != 1:
+        raise ValueError("Choose files of the same media kind")
+    kind = next(iter(kinds))
+    limit = {"image": 32, "video": 2, "audio": 8, "model3d": 1}[kind]
+    if len(paths) > limit:
+        raise ValueError(f"Choose at most {limit} {kind} file(s)")
     files = []
     for name in paths:
         if not name.startswith("/"):
@@ -115,7 +121,7 @@ def manifest(paths, root=None):
         raise ValueError("Unexpected file type")
     return {
         "id": secrets.token_hex(10),
-        "kind": kinds.pop(),
+        "kind": kind,
         "paths": files,
         "sources": paths,
     }
@@ -131,8 +137,22 @@ INPUT = [
 
 
 def metadata(m):
-    if m["kind"] in ("image", "model3d"):
-        return m
+    # Keep the original source names in state, never the local SSH cache path.
+    files = []
+    for path, source in zip(m["paths"], m.get("sources", m["paths"]), strict=True):
+        stat = Path(path).stat()
+        item = {"path": source, "size": stat.st_size, "mtimeNs": str(stat.st_mtime_ns)}
+        if m["kind"] in ("video", "audio"):
+            item.update(probe(path, m["kind"]))
+        files.append(item)
+    info = {**m, "files": files, "schemaVersion": SCHEMA_VERSION}
+    for key in ("duration", "fps"):
+        if key in files[0]:
+            info[key] = files[0][key]
+    return info
+
+
+def probe(path, kind):
     data = json.loads(
         subprocess.check_output(
             [
@@ -141,12 +161,12 @@ def metadata(m):
                 "error",
                 *INPUT,
                 "-select_streams",
-                "v:0" if m["kind"] == "video" else "a:0",
+                "v:0" if kind == "video" else "a:0",
                 "-show_entries",
                 "stream=avg_frame_rate,duration:format=duration",
                 "-of",
                 "json",
-                m["paths"][0],
+                path,
             ],
             timeout=12,
         )
@@ -154,19 +174,20 @@ def metadata(m):
     if not data.get("streams"):
         raise ValueError("Missing media stream")
     stream = data["streams"][0]
-    if m["kind"] == "video":
+    if kind == "video":
         rate = stream.get("avg_frame_rate")
-        return {**m, "fps": float(Fraction(rate)) if rate and rate != "0/0" else 30}
+        fps = float(Fraction(rate)) if rate and rate != "0/0" else 30
+        return {"fps": fps if math.isfinite(fps) and fps > 0 else 30}
     duration = float(stream.get("duration") or data["format"]["duration"])
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Invalid duration")
-    return {**m, "duration": duration}
+    return {"duration": duration}
 
 
-def waveform(m):
+def waveform(source, duration):
     # Stream a mono envelope at bounded memory cost, independent of track length.
     width = 1800
-    chunk = max(1, round(8000 * m["duration"] / width))
+    chunk = max(1, round(8000 * duration / width))
     peaks = [0] * width
     cmd = [
         "ffmpeg",
@@ -175,7 +196,7 @@ def waveform(m):
         "error",
         *INPUT,
         "-i",
-        m["paths"][0],
+        source,
         "-map",
         "0:a:0",
         "-ac",
@@ -207,28 +228,28 @@ def waveform(m):
 
 def app(root, *, lifespan=None):
     clip_lock = threading.Lock()
-    cached = None
+    cached = {}
 
     def handle(request):
-        nonlocal cached
-
         m = json.loads((root / "media.json").read_text())
         if request.path_params["key"] != m["id"]:
             return Response(status_code=410)
         part = request.path_params["part"]
-        if part not in (
+        assets = (
             "index.html",
             "review.js",
+            "playback.js",
+            "sync.js",
             "model.bundle.js",
-            "meta",
-            "wave",
-            "loop.wav",
-        ) and not re.fullmatch("[0-9]{1,2}", part):
+        )
+        if part not in (*assets, "meta", "wave", "loop.wav") and not re.fullmatch(
+            "[0-9]{1,2}", part
+        ):
             return Response(status_code=404)
         for name in m["paths"]:
             if str(settings.file_path(name)) != name:
                 return Response(status_code=410)
-        if part in ("index.html", "review.js", "model.bundle.js"):
+        if part in assets:
             return FileResponse(BASE / part)
         if part == "meta":
             if "refresh" in request.query_params:
@@ -237,21 +258,29 @@ def app(root, *, lifespan=None):
                         sync_remote(source, cache(root))
             info = metadata(m)
             info["paths"] = m.get("sources", m["paths"])
-            return JSONResponse(info)
-        if part == "wave" and m["kind"] == "audio":
-            return JSONResponse(waveform(metadata(m)))
-        if part == "loop.wav" and m["kind"] == "audio":
+            return JSONResponse({**info, "sharedReview": True})
+        if part in ("wave", "loop.wav"):
+            track = request.query_params.get("track", "0")
+            if (
+                m["kind"] != "audio"
+                or not re.fullmatch("[0-7]", track)
+                or int(track) >= len(m["paths"])
+            ):
+                return Response(status_code=404)
+            source = Path(m["paths"][int(track)])
+            if part == "wave":
+                duration = probe(source, "audio")["duration"]
+                return JSONResponse(waveform(source, duration))
             start = float(request.query_params["a"])
             end = float(request.query_params["b"])
             if not (0 <= start < end and math.isfinite(end) and end - start <= 300):
                 return Response(status_code=400)
-            source = Path(m["paths"][0])
             key = (m["id"], source.stat().st_mtime_ns, start, end)
             folder = BASE / "scratch" / "loops" / root.name
             folder.mkdir(parents=True, exist_ok=True)
-            dest = folder / "selection.wav"
+            dest = folder / f"selection-{track}.wav"
             with clip_lock:
-                if cached != key or not dest.is_file():
+                if cached.get(track) != key or not dest.is_file():
                     with tempfile.NamedTemporaryFile(
                         dir=folder, suffix=".wav", delete=False
                     ) as f:
@@ -286,14 +315,20 @@ def app(root, *, lifespan=None):
                             timeout=90,
                         )
                         tmp.replace(dest)
-                    cached = key
+                    cached[track] = key
             return FileResponse(dest)
         if part.isdecimal() and len(part) <= 2 and int(part) < len(m["paths"]):
             return FileResponse(m["paths"][int(part)])
         return Response(status_code=404)
 
     # Blocking probes and waveform decoding run in Starlette's worker pool.
-    instance = Starlette(routes=[Route("/{key}/{part}", handle)], lifespan=lifespan)
+    instance = Starlette(
+        routes=[
+            Route("/{key}/sync", review_sync.endpoint(root), methods=["GET", "POST"]),
+            Route("/{key}/{part}", handle),
+        ],
+        lifespan=lifespan,
+    )
 
     async def fresh(request, call_next):
         try:
@@ -317,7 +352,7 @@ def app(root, *, lifespan=None):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'"
         )
-        if response.status_code in (200, 206, 304):
+        if response.status_code in (200, 204, 206, 304):
             request.app.state.last = time.monotonic()
         return response
 
@@ -382,13 +417,17 @@ def prune_cache(root, keep):
             path.unlink(missing_ok=True)
     loops = BASE / "scratch" / "loops" / root.name
     if not loops.is_symlink():
-        for name in ("selection.wav", "selection.tmp.wav"):
+        for name in (
+            "selection.wav",
+            "selection.tmp.wav",
+            *(f"selection-{i}.wav" for i in range(8)),
+        ):
             (loops / name).unlink(missing_ok=True)
 
 
 def publish(root, paths):
     env = settings.worker_env()
-    root = root.parent / ("http-" + settings.namespace() + "-" + root.name)
+    root = review_sync.worker_root(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     m = manifest(paths, root)
     metadata(m)

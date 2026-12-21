@@ -1,4 +1,4 @@
-"use strict";
+import { loadTracks, videoTransport, audioTransport } from "./playback.js";
 const $ = (id) => document.getElementById(id),
   scene = $("scene"),
   ink = $("ink"),
@@ -14,8 +14,7 @@ let meta,
   drag,
   box,
   ready = false,
-  version = 0,
-  frameTime = null;
+  version = 0;
 let mode = "single",
   current = 0,
   slide = 0.5,
@@ -24,10 +23,48 @@ let mode = "single",
   y = 0,
   selected = [],
   marks = [],
+  markers = [],
   a = 0,
   b = 0,
   loop = false;
 const labels = {
+  共有上限: ["Sync limit reached · undo a mark", "已达同步上限，请撤销批注"],
+  同期できません: ["Sync unavailable · retrying", "暂时无法同步，正在重试"],
+  レビュー終了: ["Review expired", "审阅已结束"],
+  ヒットなし: ["No hit", "未命中"],
+  元のモデル: ["Previous model", "原模型"],
+  テイク: ["Take", "录音"],
+  候補: ["Pick", "候选"],
+  ピン: ["Pin", "标记"],
+  "＋ 現在位置": ["＋ Pin now", "＋ 标记当前时间"],
+  "ピンを選んで波形をクリック · 操作でドラッグして区間選択": [
+    "Choose Pin and click the waveform · In Navigate, drag to select a range",
+    "选择标记后点击波形 · 在操作模式下拖动选择区间",
+  ],
+  差分: ["Difference", "差异"],
+  音源: ["Audio source", "音源"],
+  "A の音声": ["Audio A", "音频 A"],
+  "B の音声": ["Audio B", "音频 B"],
+  喜び: ["Happy", "开心"],
+  悲しみ: ["Sad", "悲伤"],
+  怒り: ["Angry", "生气"],
+  リラックス: ["Relaxed", "放松"],
+  驚き: ["Surprised", "惊讶"],
+  通常: ["Neutral", "中性"],
+  まばたき: ["Blink", "眨眼"],
+  左目: ["Blink left", "眨左眼"],
+  右目: ["Blink right", "眨右眼"],
+  上を見る: ["Look up", "向上看"],
+  下を見る: ["Look down", "向下看"],
+  左を見る: ["Look left", "向左看"],
+  右を見る: ["Look right", "向右看"],
+  焦点距離: ["Focal length", "焦距"],
+  ライト: ["Light", "灯光"],
+  ワイヤー: ["Wireframe", "线框"],
+  影: ["Shadows", "阴影"],
+  クリップ: ["Clip", "动画片段"],
+  表情: ["Expression", "表情"],
+  表情なし: ["No expression", "无表情"],
   操作: ["Navigate", "操作"],
   "□ 枠": ["□ Box", "□ 方框"],
   "↗ 矢印": ["↗ Arrow", "↗ 箭头"],
@@ -103,7 +140,21 @@ function browserLanguage() {
   return preferred === "zh" ? "zh-CN" : preferred === "ja" ? "ja" : "en";
 }
 selector.value = browserLanguage();
-let manualLanguage = false;
+let manualLanguage = false,
+  syncMessage = "",
+  shared = false,
+  publishEdit = () => {};
+function notice(message, error) {
+  if (message === syncMessage) return;
+  syncMessage = message;
+  if (error) console.warn("Easel sync", error);
+  translateChrome();
+}
+function itemId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
+}
 let modelViews,
   errorMessage = "";
 function tr(key) {
@@ -117,10 +168,12 @@ function translateChrome() {
     $("kind").textContent = tr(
       { audio: "音声", video: "動画", image: "画像" }[meta.kind],
     );
-  $("msg").textContent = errorMessage.replace(
-    /読み込み失敗|区間の読み込みに失敗しました|再生できない形式です|外部参照を含まない GLB \/ VRM を使用してください|モデルの範囲を取得できません/g,
-    (key) => tr(key),
-  );
+  $("msg").textContent =
+    tr(syncMessage) ||
+    errorMessage.replace(
+      /読み込み失敗|区間の読み込みに失敗しました|再生できない形式です|外部参照を含まない GLB \/ VRM を使用してください|モデルの範囲を取得できません/g,
+      (key) => tr(key),
+    );
 }
 function refreshLanguage() {
   translateChrome();
@@ -213,7 +266,14 @@ function path(c, m, r) {
 let modelView;
 function visible(m) {
   if (m.camera) {
-    const now = modelView.state().camera;
+    const { camera: now, animation, expression } = modelView.state();
+    if (
+      m.pose.expression !== expression ||
+      m.pose.animation?.index !== animation?.index ||
+      m.pose.animation?.name !== animation?.name ||
+      (animation && Math.abs(animation.time - m.pose.animation.time) > 0.001)
+    )
+      return false;
     const same = (v, w) => Math.abs(v - w) < 1e-6;
     return (
       same(now.fovDeg, m.camera.fovDeg) &&
@@ -224,7 +284,8 @@ function visible(m) {
   }
   return (
     m.index === current &&
-    (!media || Math.abs(m.time - media.currentTime) < 0.5 / meta.fps)
+    (!media ||
+      Math.abs(m.time - media.currentTime) < 0.5 / meta.files[current].fps)
   );
 }
 function overlay() {
@@ -238,30 +299,78 @@ function overlay() {
     }
     return;
   }
+  if (is("audio")) {
+    for (const pin of takePins()) {
+      if (pin.time > media.duration) continue;
+      const px = (pin.time / media.duration) * ink.width;
+      pen.strokeStyle = pin.color;
+      pen.lineWidth = 3;
+      pen.beginPath();
+      pen.moveTo(px, 0);
+      pen.lineTo(px, ink.height);
+      pen.stroke();
+      pen.beginPath();
+      pen.arc(px, 12, 7, 0, 2 * Math.PI);
+      pen.fillStyle = pin.color;
+      pen.fill();
+      pen.strokeStyle = "#8595a5";
+      pen.lineWidth = 1;
+      pen.stroke();
+    }
+    return;
+  }
   if (box) marks.filter(visible).forEach((m) => path(pen, m, box));
 }
 function bookmarks() {
   if (!modelView) return;
   $("extras").replaceChildren();
+  const detail = document.createElement("small");
+  detail.id = "hit";
+  const describe = (m) => {
+    const h = m.hit;
+    const old =
+      m.source.mtimeNs !== meta.files[0].mtimeNs ||
+      m.source.size !== meta.files[0].size;
+    const label = h
+      ? [
+          h.mesh || h.nodePath,
+          h.material,
+          "XYZ " + h.worldPosition.map((n) => n.toFixed(3)).join(", "),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : tr("ヒットなし");
+    detail.textContent = (old ? tr("元のモデル") + " · " : "") + label;
+    detail.title = detail.textContent;
+  };
   marks.forEach((m, i) => {
     const b = button("extras", tr("注釈") + " " + (i + 1), () => {
-      modelView.setCamera(m.camera);
+      modelView.restore(m);
+      describe(m);
       choose("move");
       overlay();
     });
     b.style.borderBottom = "4px solid " + m.color;
   });
+  if (marks.length) {
+    describe(marks.at(-1));
+    $("extras").append(detail);
+  }
 }
 function grid() {
   let n = Math.ceil(Math.sqrt((images.length * scene.width) / scene.height));
   n = clamp(n, 1, images.length);
   return [n, scene.width / n, scene.height / Math.ceil(images.length / n)];
 }
+function visual(i = current) {
+  return is("video") ? media.tracks[i] : images[i];
+}
 function paint() {
   if (modelView) return overlay();
   if (!ready) return;
   const w = scene.width,
     h = scene.height;
+  if (is("video") && media.tracks.some((el) => el.readyState < 2)) return;
   ctx.fillStyle = "#07090e";
   ctx.fillRect(0, 0, w, h);
   box = null;
@@ -299,6 +408,15 @@ function paint() {
       ctx.font = "bold 15px monospace";
       ctx.fillText((pick ? "✓ " : "") + String(i + 1), l + 10, t + 23);
     });
+  } else if (mode === "difference") {
+    ctx.save();
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, w, h);
+    for (const i of [0, 1]) {
+      if (i) ctx.globalCompositeOperation = "difference";
+      draw(visual(i), fit(visual(i), 0, 0, w, h));
+    }
+    ctx.restore();
   } else if (mode === "side" || mode === "slider") {
     for (let i of [0, 1]) {
       let split = mode === "side" ? 0.5 : slide;
@@ -307,9 +425,9 @@ function paint() {
       ctx.rect(i ? split * w : 0, 0, (i ? 1 - split : split) * w, h);
       ctx.clip();
       draw(
-        images[i],
+        visual(i),
         fit(
-          images[i],
+          visual(i),
           mode === "side" ? (i * w) / 2 : 0,
           0,
           mode === "side" ? w / 2 : w,
@@ -321,8 +439,7 @@ function paint() {
     ctx.fillStyle = "#fff";
     ctx.fillRect(w * (mode === "side" ? 0.5 : slide), 0, 2, h);
   } else {
-    let el = media || images[current];
-    if (media && media.readyState < 2) return;
+    const el = visual();
     box = fit(el, 0, 0, w, h);
     draw(el, box);
   }
@@ -334,22 +451,36 @@ function paint() {
     $("play").textContent = tr(media.paused ? "▶ 再生" : "Ⅱ 一時停止");
     $("interval").textContent = a.toFixed(3) + " – " + b.toFixed(3) + " s";
     $("loop").classList.toggle("on", loop);
+    $("loop").setAttribute("aria-pressed", loop);
   }
   $("file").textContent =
     mode === "single"
       ? meta.paths[current].split("/").pop()
       : mode === "grid"
         ? tr("選択") + " " + selected.join(", ")
-        : "A / B";
+        : "A · " +
+          meta.paths[0].split("/").pop() +
+          "　 B · " +
+          meta.paths[1].split("/").pop();
 }
 function choose(t) {
   tool = t;
+  if (is("audio"))
+    $("help").textContent = tr(
+      t === "pin"
+        ? "ピンを選んで波形をクリック · 操作でドラッグして区間選択"
+        : "波形をドラッグして区間選択 · クリックで移動",
+    );
   if (modelView) ink.style.pointerEvents = t === "move" ? "none" : "auto";
   for (let el of $("tools").children)
     el.classList.toggle("on", el.dataset.tool === t);
 }
 function change(next) {
+  if (["side", "slider", "difference"].includes(next) && current > 1)
+    current = 0;
   mode = next;
+  for (const item of document.querySelectorAll("[data-mode]"))
+    item.setAttribute("aria-pressed", item.dataset.mode === mode);
   if ($("pick")) $("pick").value = current;
   choose("move");
   if ($("slide")) $("slide").hidden = mode !== "slider";
@@ -383,9 +514,163 @@ function palette() {
     group.append(swatch);
   }
 }
+function comparisonControls() {
+  button("controls", "A ⇄ B", () => {
+    current = current === 0 ? 1 : 0;
+    if (is("video")) {
+      media.audible = current;
+      $("audible").value = current;
+    }
+    change("single");
+  });
+  for (const [name, label] of [
+    ["side", "横並び"],
+    ["slider", "スライダー"],
+    ["difference", "差分"],
+  ]) {
+    const item = button("controls", label, () => change(name));
+    item.dataset.mode = name;
+    item.setAttribute("aria-pressed", mode === name);
+  }
+  const slider = range("extras", "slide", 1, (v) => {
+    slide = v;
+    paint();
+  });
+  slider.value = slide;
+  slider.hidden = mode !== "slider";
+  if (is("video")) {
+    const source = document.createElement("select");
+    source.id = "audible";
+    source.setAttribute("aria-label", tr("音源"));
+    source.add(new Option(tr("A の音声"), 0));
+    source.add(new Option(tr("B の音声"), 1));
+    source.value = media.audible;
+    source.onchange = () => {
+      media.audible = +source.value;
+    };
+    $("extras").append(source);
+  }
+}
+let waveCache = new Map();
+function loadWave(index) {
+  const owner = media;
+  if (!waveCache.has(index)) waveCache.set(index, get("wave?track=" + index));
+  peaks = [];
+  waveCache
+    .get(index)
+    .then((data) => {
+      if (media === owner && current === index) {
+        peaks = data;
+        paint();
+      }
+    })
+    .catch((err) => {
+      if (media === owner) {
+        waveCache.delete(index);
+        if (current === index) fail(err);
+      }
+    });
+}
+function fitInterval(previous, end) {
+  if (previous == null || (a === 0 && b === previous)) b = end;
+  b = Math.min(b, end);
+  if (a >= b) {
+    a = 0;
+    loop = false;
+  }
+}
+function switchTake(index) {
+  if (current === index || reloading) return;
+  fitInterval(media.duration, media.tracks[index].duration);
+  current = index;
+  errorMessage = "";
+  translateChrome();
+  media.refresh(index);
+  loadWave(index);
+  controls();
+  paint();
+}
+function takePins() {
+  return markers.filter((p) => p.take === current + 1);
+}
+function pinAt(time) {
+  markers.push({
+    id: itemId(),
+    take: current + 1,
+    time,
+    color: penColor,
+    source: meta.files[current],
+  });
+  pinButtons();
+  paint();
+}
+function pinButtons() {
+  $("motion").replaceChildren();
+  for (const pin of takePins().sort((l, r) => l.time - r.time)) {
+    const btn = button("motion", pin.time.toFixed(3) + " s", () => {
+      if (loop && (pin.time < a || pin.time >= b)) {
+        loop = false;
+        media.refresh();
+      }
+      media.currentTime = pin.time;
+      paint();
+    });
+    btn.style.borderBottom = "4px solid " + pin.color;
+    btn.disabled = pin.time > media.duration;
+  }
+}
+function audioControls() {
+  for (const [t, label] of [
+    ["move", "操作"],
+    ["pin", "ピン"],
+  ])
+    button("tools", label, () => choose(t)).dataset.tool = t;
+  choose(tool);
+  palette();
+  button("tools", "＋ 現在位置", () => pinAt(media.currentTime));
+  button("tools", "元に戻す", () => {
+    const last = takePins().at(-1);
+    if (last) markers.splice(markers.indexOf(last), 1);
+    pinButtons();
+    paint();
+  });
+  button("tools", "全消去", () => {
+    markers = markers.filter((p) => p.take !== current + 1);
+    pinButtons();
+    paint();
+  });
+  if (meta.paths.length > 1) {
+    meta.paths.forEach((path, i) => {
+      const t = button("takes", tr("テイク") + " " + (i + 1), () =>
+        switchTake(i),
+      );
+      t.setAttribute("aria-label", t.textContent);
+      t.title = path.split("/").pop();
+      t.setAttribute("aria-pressed", current === i);
+    });
+    const pick = button("takes", "候補", () => {
+      const take = current + 1;
+      selected = selected.includes(take)
+        ? selected.filter((k) => k !== take)
+        : [...selected, take];
+      controls();
+      paint();
+    });
+    pick.setAttribute("aria-pressed", selected.includes(current + 1));
+    $("takes")
+      .querySelectorAll("button")
+      .forEach((t, i) => {
+        if (i < meta.paths.length && selected.includes(i + 1))
+          t.classList.add("picked");
+      });
+  }
+  pinButtons();
+}
 function controls() {
-  for (let k of ["tools", "controls", "extras"]) $(k).replaceChildren();
-  if (!is("audio")) {
+  for (let k of ["tools", "controls", "extras", "takes"])
+    $(k).replaceChildren();
+  if (is("audio")) audioControls();
+  else {
     for (let [t, label] of Object.entries({
       move: "操作",
       rect: "□ 枠",
@@ -419,15 +704,17 @@ function controls() {
     let out = document.createElement("output");
     out.id = "time";
     $("controls").append(out);
+    if (is("video") && media.tracks.length === 2) comparisonControls();
     if (is("video"))
       for (let d of [-1, 1])
         button("extras", d < 0 ? "◀ 1コマ" : "1コマ ▶", () => {
           media.pause();
           const base = media.seeking
             ? media.currentTime
-            : (frameTime ?? media.currentTime);
+            : (media.frameTime(current) ?? media.currentTime);
+          const fps = meta.files[current].fps;
           media.currentTime = clamp(
-            (Math.round(base * meta.fps) + d + 0.001) / meta.fps,
+            (Math.round(base * fps) + d + 0.001) / fps,
             0,
             media.duration,
           );
@@ -442,13 +729,15 @@ function controls() {
     button("extras", "A", () => {
       a = media.currentTime;
       if (b <= a) b = media.duration;
-      if (loop) media.refresh?.();
+      if (b <= a) loop = false;
+      media.refresh?.();
       paint();
     });
     button("extras", "B", () => {
       b = media.currentTime;
       if (a >= b) a = 0;
-      if (loop) media.refresh?.();
+      if (b <= a) loop = false;
+      media.refresh?.();
       paint();
     });
     button("extras", "A–B ループ", () => {
@@ -461,9 +750,10 @@ function controls() {
     const interval = document.createElement("output");
     interval.id = "interval";
     $("extras").append(interval);
-    $("help").textContent = is("audio")
-      ? tr("波形をドラッグして区間選択 · クリックで移動")
-      : tr("描画開始時に一時停止 · 注釈はその時刻にだけ表示");
+    if (is("video"))
+      $("help").textContent = tr(
+        "描画開始時に一時停止 · 注釈はその時刻にだけ表示",
+      );
   } else {
     button("controls", "−", () => scale(0.8));
     button("controls", "＋", () => scale(1.25));
@@ -473,12 +763,7 @@ function controls() {
       paint();
     });
     if (images.length > 1) {
-      button("controls", "A ⇄ B", () => {
-        current = current === 0 ? 1 : 0;
-        change("single");
-      });
-      button("controls", "横並び", () => change("side"));
-      button("controls", "スライダー", () => change("slider"));
+      comparisonControls();
       button("controls", "一覧", () => change("grid"));
       const pick = document.createElement("select");
       images.forEach((im, i) => pick.add(new Option("#" + (i + 1), i)));
@@ -490,12 +775,6 @@ function controls() {
       pick.id = "pick";
       pick.setAttribute("aria-label", tr("画像番号"));
       $("controls").append(pick);
-      const slider = range("extras", "slide", 1, (v) => {
-        slide = v;
-        paint();
-      });
-      slider.value = slide;
-      slider.hidden = mode !== "slider";
     }
     $("help").textContent = tr(
       "ホイールで拡大 · ドラッグで移動 · 一覧をクリックして候補選択 · 注釈は単体表示",
@@ -527,7 +806,7 @@ function norm(u, v) {
   ];
 }
 ink.onpointerdown = (e) => {
-  if (!ready) return;
+  if (!ready || reloading || media?.seeking) return;
   const [u, v] = coord(e);
   ink.setPointerCapture(e.pointerId);
   if (mode === "grid") {
@@ -543,6 +822,10 @@ ink.onpointerdown = (e) => {
     paint();
     return;
   }
+  if (is("audio") && tool === "pin") {
+    pinAt(u * media.duration);
+    return;
+  }
   drag = { u, v, x, y };
   if (is("audio")) {
     media.pause();
@@ -552,18 +835,25 @@ ink.onpointerdown = (e) => {
   } else if (tool !== "move" && box) {
     media?.pause();
     drag.mark = {
+      id: itemId(),
       index: current,
+      source: meta.files[current],
       time: media?.currentTime ?? null,
-      frameTime,
+      frameTime: media?.frameTime?.(current) ?? null,
       type: tool,
       color: penColor,
       points: [norm(u, v)],
     };
-    if (modelView)
+    if (modelView) {
+      const pose = modelView.freeze();
       Object.assign(drag.mark, {
+        pose,
+        time: pose.animation?.time ?? null,
+        lighting: modelView.state().lighting,
         camera: modelView.state().camera,
         aspect: ink.width / ink.height,
       });
+    }
     marks.push(drag.mark);
   }
 };
@@ -571,6 +861,7 @@ ink.onpointermove = (e) => {
   if (!drag) return;
   let [u, v] = coord(e);
   if (is("audio")) {
+    if (Math.abs(u - drag.u) < 0.002) return;
     a = Math.min(u, drag.u) * media.duration;
     b = Math.max(u, drag.u) * media.duration;
   } else if (drag.mark) {
@@ -588,6 +879,7 @@ ink.onpointermove = (e) => {
 ink.onpointerup = ink.onpointercancel = () => {
   if (modelView && drag?.mark) {
     if (drag.mark.points.length < 2) marks.pop();
+    else drag.mark.hit = modelView.pick(drag.mark);
     bookmarks();
   }
   drag = null;
@@ -601,106 +893,42 @@ new ResizeObserver(() => {
 }).observe(scene.parentElement);
 function tick() {
   if (media && ready && !media.paused) {
-    if (!media.engine && loop && b > a && media.currentTime >= b)
-      media.currentTime = a;
+    media.sync?.();
     paint();
   }
   requestAnimationFrame(tick);
 }
-// A real looping media element keeps the cut inside A..B even if rendering sleeps.
-function audioTransport(full) {
-  let clip = null,
-    start = 0,
-    end = 0;
-  const active = () => clip || full;
-  function detach() {
-    const time = transport.currentTime;
-    active().pause();
-    if (clip) {
-      clip.removeAttribute("src");
-      clip.load();
-      clip = null;
-    }
-    full.currentTime = time;
-  }
-  const transport = {
-    get currentTime() {
-      return clip ? start + clip.currentTime : full.currentTime;
-    },
-    set currentTime(t) {
-      if (clip) clip.currentTime = t >= start && t < end ? t - start : 0;
-      else full.currentTime = t;
-    },
-    get paused() {
-      return active().paused;
-    },
-    get duration() {
-      return full.duration;
-    },
-    get volume() {
-      return full.volume;
-    },
-    get playbackRate() {
-      return full.playbackRate;
-    },
-    set playbackRate(rate) {
-      full.playbackRate = rate;
-      if (clip) clip.playbackRate = rate;
-    },
-    get engine() {
-      return clip ? "native-clip" : full.loop ? "native-full" : "media";
-    },
-    pause() {
-      active().pause();
-    },
-    remove() {
-      detach();
-      full.remove();
-    },
-    refresh() {
-      const resume = !transport.paused;
-      detach();
-      full.loop = loop && a === 0 && b === full.duration;
-      if (loop && b > a && !full.loop && b - a <= 300) {
-        start = a;
-        end = b;
-        clip = new Audio();
-        clip.loop = true;
-        clip.volume = full.volume;
-        clip.onpause = clip.onplay = clip.onseeked = paint;
-        clip.onerror = () => fail("区間の読み込みに失敗しました");
-        clip.src = "loop.wav?a=" + start + "&b=" + end + "&v=" + version;
-        clip.playbackRate = full.playbackRate;
-        transport.currentTime = full.currentTime;
-      }
-      if (resume) transport.play().catch(fail);
-    },
-    play() {
-      return active().play();
-    },
-  };
-  full.ontimeupdate = () => {
-    if (!clip && loop && b > a && full.currentTime >= b) full.currentTime = a;
-  };
-  return transport;
+let reloading;
+function reload() {
+  if (!reloading)
+    reloading = replaceMedia()
+      .then(() => publishEdit())
+      .finally(() => {
+        reloading = null;
+      });
+  return reloading;
 }
-async function reload() {
+async function replaceMedia(refresh = true) {
   const old = media,
     wasPlaying = old && !old.paused,
     t = old?.currentTime || 0;
   version = Date.now();
   errorMessage = "";
   translateChrome();
-  const next = meta ? await get("meta?refresh=1") : await get("meta");
+  const { sharedReview, ...next } = await get(
+    meta && refresh ? "meta?refresh=1" : "meta",
+  );
+  shared = !!sharedReview;
+  if (next.schemaVersion !== 2) throw Error("読み込み失敗 (schema)");
   if (next.kind === "model3d") {
     const module = await import("./model.bundle.js");
     if (!meta) {
-      await module.init(next, ink, overlay);
-      modelView = window.__ternReview;
+      modelView = await module.init(next, ink, overlay);
       ready = true;
       const base = modelView.state;
       modelView.state = () => ({
         ...base(),
+        ...identity(),
         annotations: marks,
         penColor,
         error: errorMessage,
@@ -710,8 +938,11 @@ async function reload() {
       modelViews = module.views;
       modelViews(tr);
       overlay();
-    } else await module.replace();
-    meta = next;
+    } else {
+      await module.replace(next);
+      meta = next;
+      refreshLanguage();
+    }
     return;
   }
   if (next.kind === "image") {
@@ -726,61 +957,27 @@ async function reload() {
     if (!meta && list.length > 2) mode = "grid";
     images = list;
   } else {
-    const el = document.createElement(next.kind);
-    el.preload = "auto";
-    el.playsInline = true;
-    await new Promise((resolve, reject) => {
-      el.onloadeddata = resolve;
-      el.onerror = () => reject(Error("再生できない形式です"));
-      el.src = "0?v=" + version;
-    });
-    old?.pause();
+    const tracks = await loadTracks(next, version, t, current);
+    const speed = old?.playbackRate || 1,
+      audible = old?.audible ?? 0;
+    const end =
+      next.kind === "audio"
+        ? tracks[current].duration
+        : Math.min(...tracks.map((el) => el.duration));
+    fitInterval(old?.duration, end);
     old?.remove();
-    media = el;
-    document.body.append(el);
-    frameTime = null;
-    el.playbackRate = old?.playbackRate || 1;
-    el.volume = old?.volume ?? 1;
-    if (!old || b === old.duration) b = el.duration;
-    b = Math.min(b, el.duration);
-    if (a >= b) {
-      a = 0;
-      loop = false;
+    document.body.append(...tracks);
+    const hooks = { paint, fail, interval: () => ({ a, b, loop }) };
+    if (next.kind === "video") {
+      media = videoTransport(tracks, hooks);
+      media.audible = audible;
+      if (!old && tracks.length === 2) mode = "side";
+    } else {
+      media = audioTransport(tracks, current, version, hooks);
+      waveCache = new Map();
+      loadWave(current);
     }
-    el.onseeked = el.onpause = el.onplay = () => paint();
-    el.onended = () => {
-      if (loop && b > a) {
-        el.currentTime = a;
-        el.play().catch(fail);
-      }
-    };
-    if (el.requestVideoFrameCallback)
-      el.requestVideoFrameCallback(function frame(_, info) {
-        if (media !== el) return;
-        frameTime = info.mediaTime;
-        paint();
-        el.requestVideoFrameCallback(frame);
-      });
-    if (t) {
-      await new Promise((resolve) => {
-        el.addEventListener("seeked", resolve, { once: true });
-        el.currentTime = Math.min(t, el.duration);
-      });
-    }
-    if (next.kind === "audio") {
-      const transport = audioTransport(el);
-      media = transport;
-      if (loop) transport.refresh();
-      peaks = [];
-      get("wave")
-        .then((data) => {
-          if (media === transport) {
-            peaks = data;
-            paint();
-          }
-        })
-        .catch(fail);
-    }
+    media.playbackRate = speed;
     if (wasPlaying) media.play().catch(fail);
   }
   meta = next;
@@ -789,23 +986,37 @@ async function reload() {
   controls();
   paint();
 }
+function identity() {
+  return { schemaVersion: meta.schemaVersion, files: meta.files };
+}
 function state() {
   return {
     version: 1,
+    ...identity(),
     kind: meta.kind,
     paths: meta.paths,
     path: meta.paths[current],
     time: media?.currentTime ?? null,
-    frameTime,
+    frameTime: media?.frameTime?.(current) ?? null,
     duration: media?.duration,
-    fps: meta.fps,
+    fps: meta.files[current].fps,
     paused: media?.paused,
     rate: media?.playbackRate,
     engine: media?.engine,
     selection: media ? { a, b, loop } : null,
-    compare: { mode, current, slide, selected },
+    compare: {
+      mode,
+      current,
+      slide,
+      selected,
+      frames: media?.frames?.(),
+      audible: media?.audible,
+    },
     view: { zoom, x, y },
-    penColor: media && is("audio") ? null : penColor,
+    penColor,
+    ...(is("audio")
+      ? { activeTake: current + 1, selectedTakes: selected, markers }
+      : {}),
     annotations: marks,
     camera: null,
     waveReady: !!peaks.length,
@@ -816,12 +1027,13 @@ function capture(layer) {
   const c = document.createElement("canvas"),
     d = c.getContext("2d");
   if (layer === "view" || is("audio")) {
+    paint();
     c.width = scene.width;
     c.height = scene.height;
     d.drawImage(scene, 0, 0);
-    d.drawImage(ink, 0, 0);
+    if (layer !== "raw") d.drawImage(ink, 0, 0);
   } else {
-    const source = media || images[current];
+    const source = visual();
     c.width = source.videoWidth || source.naturalWidth;
     c.height = source.videoHeight || source.naturalHeight;
     d.drawImage(source, 0, 0);
@@ -832,14 +1044,83 @@ function capture(layer) {
   }
   return c.toDataURL("image/png").split(",")[1];
 }
-reload()
-  .then(() => {
-    if (meta.kind === "model3d") window.__ternReview.reload = reload;
-    else {
-      window.__ternReview = { state, capture, reload };
-      tick();
+// Hydrate from the worker, retaining local UI language, viewport and tool.
+// Only the controlling page plays sound. Peers follow with paused samples.
+async function restore(saved, connected, clockOnly) {
+  // Keep focused inputs and menus in place while following playback.
+  if (clockOnly) {
+    if (modelView) modelView.seekPose(saved);
+    else if (media) {
+      media.pause();
+      if (Math.abs(media.currentTime - saved.time) > 1e-6)
+        media.currentTime = saved.time;
+      paint();
     }
-    window.__ternReview.fail = fail;
-    setInterval(() => fetch("index.html", { method: "HEAD" }), 120000);
+    return;
+  }
+  if (connected && JSON.stringify(saved.files) !== JSON.stringify(meta.files)) {
+    reloading = replaceMedia(false).finally(() => {
+      reloading = null;
+    });
+    await reloading;
+  }
+  marks = saved.annotations;
+  penColor = saved.penColor;
+  if (modelView) modelView.inspect(saved);
+  else {
+    const before = current;
+    ({ zoom, x, y } = saved.view);
+    ({ current, selected, mode, slide } = saved.compare);
+    if (media) {
+      media.pause();
+      const intervalChanged =
+        a !== saved.selection.a ||
+        b !== saved.selection.b ||
+        loop !== saved.selection.loop;
+      ({ a, b, loop } = saved.selection);
+      const duration = is("audio")
+        ? media.tracks[current].duration
+        : media.duration;
+      fitInterval(saved.duration, duration);
+      if (is("audio")) {
+        markers = saved.markers;
+        if (before !== current || intervalChanged) media.refresh(current);
+        if (before !== current) loadWave(current);
+      } else media.audible = saved.compare.audible;
+      media.playbackRate = saved.rate;
+      if (Math.abs(media.currentTime - saved.time) > 1e-6)
+        media.currentTime = saved.time;
+    }
+  }
+  refreshLanguage();
+}
+reload()
+  .then(async () => {
+    const api = modelView ?? { state, capture };
+    if (!modelView) tick();
+    api.reload = reload;
+    api.fail = fail;
+    api.canCapture = () =>
+      !reloading &&
+      !media?.seeking &&
+      (!is("video") || media.tracks.every((el) => el.readyState >= 2)) &&
+      (!is("audio") || peaks.length > 0);
+    if (shared) {
+      const { connect } = await import("./sync.js");
+      publishEdit = await connect(api, {
+        restore,
+        busy: () => !!(drag || reloading),
+        notice,
+      });
+      if (modelView) {
+        const set = api.setCamera;
+        api.setCamera = (camera) => {
+          const ok = set(camera);
+          publishEdit();
+          return ok;
+        };
+      }
+    } else setInterval(() => fetch("index.html", { method: "HEAD" }), 120000);
+    window.__ternReview = api;
   })
   .catch(fail);

@@ -24,7 +24,8 @@ def exercise(root):
     file = root / "sample 日本語.md"
     file.write_text("# Preview")
     left = s.tern_exec(str(root), "true")["pane"]
-    s.tern_show()
+    shown = s.tern_show()
+    assert shown["shown"] and shown["focused"] and "focus_hint" not in shown, shown
     with window() as size:
         size(left, 160, True)
         first = s.tern_preview(str(file), percent=55)
@@ -75,6 +76,26 @@ def exercise(root):
     print(
         "PASS cleanup rejects wrong and stale confirmation, closes only isolated idle worker"
     )
+
+
+def focus_change():
+    # The CLI succeeded but the desktop switched back to its browser tab.
+    block = {"id": 3, "focused": True}
+    tab = {"id": 7, "shown": False, "blocks": [block]}
+    session = {"shown": True, "tabs": [tab]}
+    with (
+        patch.object(s, "lookup", return_value=session),
+        patch.object(s, "cli") as cli,
+    ):
+        result = s.tern_show(pane="3")
+        assert not result["shown"] and not result["focused"] and result["focus_hint"]
+        cli.assert_called_once_with("focus", "3")
+        tab["shown"] = True
+        block["focused"] = False
+        assert s.pane_visibility(s.BOUND, "3") == {"shown": True, "focused": False}
+        session["shown"] = False
+        assert not s.pane_visibility(s.BOUND, "3")["shown"]
+    print("PASS report lost tab focus without stealing it back")
 
 
 def browser():
@@ -136,4 +157,5 @@ if __name__ == "__main__":
     presets()
     with isolated() as root:
         exercise(root)
+        focus_change()
         browser()

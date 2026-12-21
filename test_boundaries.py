@@ -16,6 +16,7 @@ import httpx
 
 import layout
 import review
+import review_sync
 import server
 import settings
 import sizing
@@ -111,6 +112,13 @@ class Boundaries(unittest.TestCase):
         with self.assertRaises(ValueError):
             settings.report_url(self.root / "x.html")
 
+    def test_review_limits(self):
+        for names in [["a.mp4"] * 3, ["a.wav"] * 9, ["a.vrm"] * 2, ["a.wav", "b.png"]]:
+            with self.subTest(names=names), patch("review.sync_remote") as sync:
+                with self.assertRaises(ValueError):
+                    review.manifest(["alias:/" + n for n in names], self.root)
+                sync.assert_not_called()
+
     def test_protocol(self):
         for data in [b"", struct.pack("<I", 4) + b"x", struct.pack("<I", 100000000)]:
             with self.assertRaises((ConnectionError, ValueError)):
@@ -189,6 +197,108 @@ class Boundaries(unittest.TestCase):
                 path.rename(self.root / "old")
                 path.symlink_to(self.root / "old")
                 self.assertEqual((await c.get("0")).status_code, 410)
+
+        asyncio.run(exercise())
+
+    def test_shared_review(self):
+        async def exercise():
+            path = self.root / "frame.png"
+            path.touch()
+            m = review.manifest([str(path)])
+            review.write(self.root, "media.json", m)
+            source = review.metadata(m)["files"][0]
+            state = {
+                "version": 1,
+                "schemaVersion": 2,
+                "files": [source],
+                "kind": "image",
+                "path": str(path),
+                "paths": [str(path)],
+                "view": {"zoom": 1, "x": 0, "y": 0},
+                "compare": {
+                    "current": 0,
+                    "mode": "single",
+                    "slide": 0.5,
+                    "selected": [],
+                },
+                "annotations": [],
+                "penColor": "#ff354d",
+            }
+            url = "http://test/" + m["id"] + "/sync"
+            app = review.app(self.root)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as c:
+                self.assertIsNone((await c.get(url)).json()["state"])
+                self.assertEqual((await c.post(url, content="{}")).status_code, 415)
+                self.assertEqual(
+                    (
+                        await c.post(
+                            url,
+                            content=b"x" * (review_sync.MAX_BYTES + 1),
+                            headers={"Content-Type": "application/json"},
+                        )
+                    ).status_code,
+                    413,
+                )
+                opening = {"base": 0, "patch": state}
+                self.assertEqual(
+                    (await c.post(url, json=opening)).json()["revision"], 1
+                )
+                self.assertEqual((await c.post(url, json=opening)).status_code, 409)
+                self.assertEqual((await c.get(url + "?since=1")).status_code, 204)
+                mark = {
+                    "id": "a" * 24,
+                    "type": "arrow",
+                    "color": "#36e67a",
+                    "index": 0,
+                    "points": [[0.1, 0.2], [0.5, 0.6]],
+                    "source": source,
+                }
+
+                async def send(patch, **kwargs):
+                    return (
+                        await c.post(url, json={"base": 1, "patch": patch, **kwargs})
+                    ).status_code
+
+                for invalid in [
+                    {"url": "x"},
+                    {"png": "x"},
+                    {"paths": []},
+                    {"compare": {"current": 17}},
+                    {
+                        "annotations": {
+                            "add": [dict(mark, points=[[2, 0]])],
+                            "remove": [],
+                        }
+                    },
+                ]:
+                    self.assertEqual(await send(invalid), 422)
+
+                def strokes(*add, remove=()):
+                    return {"annotations": {"add": add, "remove": remove}}
+
+                self.assertEqual(await send(strokes(mark)), 200)
+                self.assertEqual(await send({"penColor": "#ffffff"}, tick=True), 409)
+                other = dict(mark, id="b" * 24)
+                self.assertEqual(await send(strokes(mark, other)), 200)
+                self.assertEqual(await send(strokes(remove=[mark["id"]])), 200)
+                self.assertEqual(
+                    (await c.get(url)).json()["state"]["annotations"], [other]
+                )
+                # Same manifest, fresh worker: no edits were persisted.
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=review.app(self.root))
+                ) as new:
+                    self.assertIsNone((await new.get(url)).json()["state"])
+                m2 = review.manifest([str(path)])
+                review.write(self.root, "media.json", m2)
+                self.assertEqual((await c.get(url)).status_code, 410)
+                self.assertEqual(await send(strokes(mark)), 410)
+                self.assertIsNone(
+                    (await c.get(url.replace(m["id"], m2["id"]))).json()["state"]
+                )
+                self.assertEqual(
+                    {p.name for p in self.root.iterdir()}, {"frame.png", "media.json"}
+                )
 
         asyncio.run(exercise())
 

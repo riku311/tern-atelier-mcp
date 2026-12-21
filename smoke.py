@@ -18,7 +18,10 @@ async def main():
     )
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
-        names = {t.name for t in (await client.list_tools()).tools}
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        names = set(tools)
+        for alias in ("Easel", "イーゼル"):
+            assert alias in (tools["tern_review"].description or "")
         print(sorted(names))
         assert names == {
             "tern_browser",

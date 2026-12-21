@@ -50,7 +50,7 @@ Drag across the waveform or set **A** and **B** points to loop a specific passag
 
 ### Requirements
 
-- **Core terminal & layout**: Linux host, Python 3.11+, `uv`, Bash, and [Tern](https://github.com/stencil-hq/tern) `1.0.0` running under the same OS user. Layout ratio control targets Tern daemon **protocol 87** (avoid unattended upgrades; verify with the test suite before updating Tern).
+- **Core terminal & layout**: Linux host, Python 3.11+, `uv`, Bash, and [Tern](https://github.com/stencil-hq/tern) `1.0.0` (protocol 87) or `1.0.1` (protocol 89) running under the same OS user. Layout changes and PTY sizing require one of these two protocol levels. Run the tests before upgrading Tern.
 - **Browser & Easel review**: An attached Tern desktop client (tested with Linux hosts and Windows remote clients), `systemd --user`, and `ffmpeg` / `ffprobe` for video and audio.
 - **3D viewer (optional)**: Node.js, `npm` (to bundle `three` and `@pixiv/three-vrm` locally), and WebGL 2 in the client.
 - **Remote asset sync (optional)**: Non-interactive OpenSSH, `realpath`, and `rsync`.

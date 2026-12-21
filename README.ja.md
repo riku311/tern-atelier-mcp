@@ -50,7 +50,7 @@
 
 ### 動作要件
 
-- **基本（端末・レイアウト）**: Linux ホスト、Python 3.11 以上、`uv`、Bash、および同一 OS ユーザーで稼働する [Tern](https://github.com/stencil-hq/tern) `1.0.0`。分割比率の制御は Tern デーモンの内部プロトコル（**protocol 87**）に依存するため、自動更新は避け、更新前に後述のテストで互換性を確認してください。
+- **基本（端末・レイアウト）**: Linux ホスト、Python 3.11 以上、`uv`、Bash、および同一 OS ユーザーで稼働する [Tern](https://github.com/stencil-hq/tern) `1.0.0`（protocol 87）または `1.0.1`（protocol 89）。レイアウト変更と端末サイズ補正はこの2つのプロトコルに対応しています。自動更新は避け、更新前に後述のテストで互換性を確認してください。
 - **ブラウザ & Easel 共同レビュー**: 接続中の Tern デスクトップクライアント（Linux ホスト＋Windows リモートクライアントの組み合わせでも動作確認済み）、`systemd --user`、動画・音声用に `ffmpeg` と `ffprobe`。
 - **3D ビューア（任意）**: Node.js と `npm`（`three` および `@pixiv/three-vrm` のローカルバンドル生成用）、クライアント側の WebGL 2 対応。
 - **リモート素材同期（任意）**: 非対話で接続できる OpenSSH、`realpath`、`rsync`。

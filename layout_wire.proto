@@ -1,4 +1,4 @@
-// Compatible subset of stencil-hq/tern app/tern/proto/daemon.proto, protocol 87.
+// Compatible subset of stencil-hq/tern app/tern/proto/daemon.proto, protocols 87 and 89.
 syntax = "proto3";
 package t3tern;
 message Hello { uint32 version = 1; int32 kind = 3; }

@@ -24,9 +24,8 @@ def window():
         sock.settimeout(3)
         sock.connect(str(Path(os.environ["XDG_RUNTIME_DIR"]) / "tern/daemon.sock"))
         with sock.makefile("rb") as reader:
-            layout.exchange(
-                sock, reader, pb.Request(hello=pb.Hello(version=87, kind=1)), "welcome"
-            )
+            level = layout.handshake(sock, reader, kind=1)
+            print(f"Desktop connected to Tern protocol {level}")
 
             def size(pane, cols, focus=False):
                 if focus:

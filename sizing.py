@@ -1,4 +1,4 @@
-"""One-shot PTY sizing for an unfocused Tern client (wire level 87)."""
+"""One-shot PTY sizing for an unfocused Tern client."""
 
 import json
 import socket
@@ -8,10 +8,11 @@ import time
 import layout_wire_pb2 as pb
 from layout import (
     LAYOUT_ERRORS,
-    VERSION,
+    UnsupportedProtocol,
     daemon_path,
     exchange,
     frame,
+    handshake,
     layout,
     leaves,
     receive,
@@ -189,10 +190,9 @@ def synced(before, revision, target, tree, *, anchor=None):
         sock.settimeout(3)
         sock.connect(daemon_path())
         reader = sock.makefile("rb")
-        hello = exchange(
-            sock, reader, pb.Request(hello=pb.Hello(version=VERSION, kind=2)), "welcome"
-        )
-        if hello.version != VERSION:
+        try:
+            handshake(sock, reader)
+        except UnsupportedProtocol:
             return done("version_changed")
 
         def inspect():

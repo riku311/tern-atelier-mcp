@@ -50,7 +50,7 @@
 
 ### 环境要求
 
-- **基础终端与布局**：Linux 主机、Python 3.11+、`uv`、Bash，以及以同一系统用户运行的 [Tern](https://github.com/stencil-hq/tern) `1.0.0`。布局比例控制依赖 Tern 守护进程 **protocol 87**（请勿开启自动升级，升级前请先运行测试套件确认兼容性）。
+- **基础终端与布局**：Linux 主机、Python 3.11+、`uv`、Bash，以及以同一系统用户运行的 [Tern](https://github.com/stencil-hq/tern) `1.0.0`（协议 87）或 `1.0.1`（协议 89）。布局调整和终端尺寸校正支持这两个协议版本。请在升级 Tern 前运行测试套件，避免自动升级。
 - **浏览器与 Easel 审阅**：已连接的 Tern 桌面客户端（已在 Linux 主机 + Windows 远程客户端组合下验证）、`systemd --user`，音视频功能需安装 `ffmpeg` 与 `ffprobe`。
 - **3D 查看器（可选）**：Node.js 与 `npm`（用于本地打包 `three` 与 `@pixiv/three-vrm`），客户端需支持 WebGL 2。
 - **远程素材同步（可选）**：免交互 OpenSSH、`realpath` 与 `rsync`。

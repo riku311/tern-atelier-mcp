@@ -759,7 +759,7 @@ wheels = [
 
 [[package]]
 name = "tern-atelier-mcp"
-version = "0.7.5"
+version = "0.7.6"
 source = { virtual = "." }
 dependencies = [
     { name = "mcp" },

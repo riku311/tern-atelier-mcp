@@ -115,15 +115,42 @@ class Boundaries(unittest.TestCase):
         for data in [b"", struct.pack("<I", 4) + b"x", struct.pack("<I", 100000000)]:
             with self.assertRaises((ConnectionError, ValueError)):
                 layout.receive(io.BytesIO(data))
-        with (
-            patch("layout.socket.socket"),
-            patch(
-                "layout.exchange", return_value=layout.pb.Welcome(version=88)
-            ) as exchange,
-        ):
-            with self.assertRaisesRegex(ValueError, "Unsupported"), layout.layout():
-                pass
-            self.assertEqual(exchange.call_count, 1)
+
+    def test_supported_protocols(self):
+        for level in (87, 89):
+            with (
+                self.subTest(level=level),
+                patch("layout.socket.socket"),
+                patch(
+                    "layout.exchange",
+                    side_effect=[
+                        layout.pb.Welcome(version=level),
+                        layout.pb.Snapshot(id=1, revision=5, layout="{}"),
+                        layout.pb.Result(id=2, swapped=True, revision=6),
+                    ],
+                ) as exchange,
+                layout.layout() as (_, commit),
+            ):
+                self.assertEqual(commit(), 6)
+                hello, inspect, swap = [
+                    call.args[2] for call in exchange.call_args_list
+                ]
+                self.assertEqual((hello.hello.version, hello.hello.kind), (87, 2))
+                self.assertEqual(inspect.inspect.id, 1)
+                self.assertEqual(swap.swap.base, 5)
+
+    def test_unsupported_protocol_stops_before_inspect(self):
+        for level in (0, 86, 88, 90):
+            with (
+                self.subTest(level=level),
+                patch("layout.socket.socket"),
+                patch(
+                    "layout.exchange", return_value=layout.pb.Welcome(version=level)
+                ) as exchange,
+            ):
+                with self.assertRaises(layout.UnsupportedProtocol), layout.layout():
+                    self.fail("unsupported daemon opened for editing")
+                self.assertEqual(exchange.call_count, 1)
 
     def test_disconnect(self):
         a, b = socket.socketpair()

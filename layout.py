@@ -12,7 +12,9 @@ from google.protobuf.message import DecodeError
 
 import layout_wire_pb2 as pb
 
-VERSION = 87
+# Advertise the subset we implement. Welcome reports the daemon's own level.
+CLIENT_VERSION = 87
+SUPPORTED_DAEMONS = (87, 89)
 LAYOUT_ERRORS = (OSError, ValueError, RuntimeError, KeyError, DecodeError, struct.error)
 
 
@@ -44,6 +46,20 @@ def exchange(sock, reader, request, field):
     raise TimeoutError(field)
 
 
+class UnsupportedProtocol(ValueError):
+    pass
+
+
+def handshake(sock, reader, *, kind=2):
+    request = pb.Request(hello=pb.Hello(version=CLIENT_VERSION, kind=kind))
+    version = exchange(sock, reader, request, "welcome").version
+    if version not in SUPPORTED_DAEMONS:
+        raise UnsupportedProtocol(
+            f"Unsupported Tern layout version {version}; expected one of {SUPPORTED_DAEMONS}"
+        )
+    return version
+
+
 def daemon_path():
     return os.getenv("TERN_DAEMON_SOCKET") or str(
         Path(os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
@@ -61,11 +77,7 @@ def layout():
             def send(request, field):
                 return exchange(client, reader, request, field)
 
-            version = send(
-                pb.Request(hello=pb.Hello(version=VERSION, kind=2)), "welcome"
-            ).version
-            if version != VERSION:
-                raise ValueError(f"Unsupported Tern layout version {version}")
+            handshake(client, reader)
             snap = send(pb.Request(inspect=pb.Inspect(id=1)), "inspect")
             if snap.id != 1 or not snap.revision:
                 raise ValueError("No revisioned layout")

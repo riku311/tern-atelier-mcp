@@ -218,7 +218,7 @@ def launch(session, root, cwd, command, title):
                 raise RuntimeError("Worker upgrade failed")
             time.sleep(0.05)
     if state.get("title") != title:
-        cli("rename", "tab", state["pane"], title)
+        layout.rename_tab(session, state["pane"], title)
     job = secrets.token_hex(8)
     clock = datetime.now().strftime("%H:%M:%S.%f")
     change = cwd if state["cwd"] != cwd else ""
@@ -369,7 +369,7 @@ def tern_exec(
             pane = state["pane"]
     try:
         if separate:
-            cli("rename", "tab", pane, title)
+            layout.rename_tab(session, pane, title)
             return tern_capture(session, pane, wait_seconds)
         return read_job(session, state, wait_seconds, 8000)
     except Exception as exc:
@@ -1070,6 +1070,7 @@ def tern_inspect(session: str = "") -> dict[str, Any]:
         "exists": True,
         "shown": s["shown"],
         "tabs": tabs,
+        "protocol": c.protocol,
         "revision": c.snapshot.revision,
     }
 
@@ -1101,7 +1102,7 @@ def studio_view(name, slot, root, url):
         check(name, pane)
         if not sibling:
             cli("move", pane, "new-tab")
-            cli("rename", "tab", pane, "音声・3D")
+            layout.rename_tab(name, pane, "音声・3D")
     cli("focus", pane)
     return pane
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+import layout
 from settings import TERN
 from test_support import child_env, isolated
 
@@ -78,6 +79,28 @@ async def main():
             )["tabs"][0]
             assert tab["name"] == title and tab["blocks"][0]["title"] == title, tab
             print("PASS readable command output + title")
+            # Same title in a second thread, starting with a standalone tab.
+            # In Tern 1.0.6 a plain CLI rename changes the session name too.
+            standalone = await b(
+                "exec",
+                cwd=str(ROOT),
+                command="echo standalone",
+                title=title,
+                separate=True,
+                wait_seconds=3,
+            )
+            owned.append(standalone["pane"])
+            assert standalone["exit_code"] == 0
+            for client, session, pane in (
+                (a, initial["session"], shell["pane"]),
+                (b, other["session"], standalone["pane"]),
+            ):
+                info = await client("inspect")
+                assert info["protocol"] in layout.SUPPORTED_DAEMONS
+                assert info["session"] == session and len(info["tabs"]) == 1
+                assert info["tabs"][0]["name"] == title
+                assert info["tabs"][0]["panes"][0]["pane"] == pane
+            print("PASS shared and standalone tab titles preserve thread identities")
             await b(
                 "exec",
                 session=shell["session"],

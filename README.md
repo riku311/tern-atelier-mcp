@@ -63,7 +63,7 @@ Drag a range, enable **A–B loop** and switch between up to eight takes. **Pick
 
 ### Requirements
 
-- **Core terminal & layout**: Linux host, Python 3.11+, `uv`, Bash, and [Tern](https://github.com/stencil-hq/tern) `1.0.0` (protocol 87) or `1.0.1` (protocol 89) running under the same OS user. Layout changes and PTY sizing require one of these two protocol levels. Run the tests before upgrading Tern.
+- **Core terminal & layout**: Linux host, Python 3.11+, `uv`, Bash, and [Tern](https://github.com/stencil-hq/tern) running under the same OS user. Tested versions (daemon protocol in parentheses) are `1.0.0` (87), `1.0.1` (89), `1.0.4` (98), `1.0.5` (102), and `1.0.6` (103). Layout changes and PTY sizing require one of these protocol levels. Run the tests before upgrading Tern.
 - **Browser & Easel review**: An attached Tern desktop client (tested with Linux hosts and Windows remote clients), `systemd --user`, and `ffmpeg` / `ffprobe` for video and audio.
 - **3D viewer (optional)**: Node.js, `npm` (to bundle `three` and `@pixiv/three-vrm` locally), and WebGL 2 in the client.
 - **Remote asset sync (optional)**: Non-interactive OpenSSH, `realpath`, and `rsync`.
@@ -125,7 +125,7 @@ A hit on the ball returns `Beacon` in `annotations[0].hit.mesh`. A miss returns 
 
 | Category | Tools | Purpose |
 | --- | --- | --- |
-| **Workspace status** | `tern_current`, `tern_list`, `tern_inspect` | Check the thread's assigned session, list local sessions/panes, or inspect tab trees, pane sizes, open files, and browser URLs without reading terminal scrollback. |
+| **Workspace status** | `tern_current`, `tern_list`, `tern_inspect` | Check the thread's assigned session, list local sessions/panes, or inspect the daemon protocol, tab trees, pane sizes, open files, and browser URLs without reading terminal scrollback. |
 | **Shell & processes** | `tern_exec`, `tern_process`, `tern_capture`, `tern_input`, `tern_keys` | Execute commands in a persistent Bash shell, inspect foreground PIDs/jobs, read the latest command output or pane tail, or send stdin text and control keys (such as `ctrl+c`). |
 | **Tiling & presets** | `tern_show`, `tern_split`, `tern_close_split`, `tern_layout`, `tern_workspace` | Focus panes on user request, manage named side splits, adjust split percentages, or apply workspace presets (`monitor`, `web-debug`, `preview`). |
 | **Files & web** | `tern_preview`, `tern_browser` | Open host files at a target line in Tern's native preview, open/reload web pages and read selected page text. |

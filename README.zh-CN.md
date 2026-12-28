@@ -63,7 +63,7 @@
 
 ### 环境要求
 
-- **基础终端与布局**：Linux 主机、Python 3.11+、`uv`、Bash，以及以同一系统用户运行的 [Tern](https://github.com/stencil-hq/tern) `1.0.0`（协议 87）或 `1.0.1`（协议 89）。布局调整和终端尺寸校正支持这两个协议版本。请在升级 Tern 前运行测试套件，避免自动升级。
+- **基础终端与布局**：Linux 主机、Python 3.11+、`uv`、Bash，以及以同一系统用户运行的 [Tern](https://github.com/stencil-hq/tern)。已测试的版本为 `1.0.0`（87）、`1.0.1`（89）、`1.0.4`（98）、`1.0.5`（102）和 `1.0.6`（103）。布局调整和终端尺寸校正需要使用括号中列出的守护进程协议版本之一。请在升级 Tern 前运行测试套件，避免自动升级。
 - **浏览器与 Easel 审阅**：已连接的 Tern 桌面客户端（已在 Linux 主机 + Windows 远程客户端组合下验证）、`systemd --user`，音视频功能需安装 `ffmpeg` 与 `ffprobe`。
 - **3D 查看器（可选）**：Node.js 与 `npm`（用于本地打包 `three` 与 `@pixiv/three-vrm`），客户端需支持 WebGL 2。
 - **远程素材同步（可选）**：免交互 OpenSSH、`realpath` 与 `rsync`。
@@ -125,7 +125,7 @@ tern_review(action="capture", slot="model3d", layer="annotated")
 
 | 类别 | 工具名称 | 用途 |
 | --- | --- | --- |
-| **工作区状态** | `tern_current`, `tern_list`, `tern_inspect` | 查看当前线程绑定的会话、列出本地会话与窗格 ID，或获取标签页分割树、终端尺寸、已打开文件与网页 URL（不读取终端正文）。 |
+| **工作区状态** | `tern_current`, `tern_list`, `tern_inspect` | 查看当前线程绑定的会话、列出本地会话与窗格 ID，或获取守护进程协议版本、标签页分割树、终端尺寸、已打开文件与网页 URL（不读取终端正文）。 |
 | **Shell 与进程** | `tern_exec`, `tern_process`, `tern_capture`, `tern_input`, `tern_keys` | 在复用 Bash 中执行命令、查看前台 PID／任务状态、读取最近一条命令的输出或窗格末尾的内容，或发送标准输入文本与控制键（如 `ctrl+c`）。 |
 | **分屏与预设** | `tern_show`, `tern_split`, `tern_close_split`, `tern_layout`, `tern_workspace` | 按用户要求聚焦窗格、管理命名分屏并关闭已退出的分屏、调整分割比例，或应用工作区预设（`monitor` / `web-debug` / `preview`）。 |
 | **文件与网页** | `tern_preview`, `tern_browser` | 使用 Tern 原生预览打开文件（可跳至指定行）、打开／刷新网页并读取正文选区。 |

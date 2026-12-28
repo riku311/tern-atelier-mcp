@@ -63,7 +63,7 @@
 
 ### 動作要件
 
-- **基本（端末・レイアウト）**: Linux ホスト、Python 3.11 以上、`uv`、Bash、および同一 OS ユーザーで稼働する [Tern](https://github.com/stencil-hq/tern) `1.0.0`（protocol 87）または `1.0.1`（protocol 89）。レイアウト変更と端末サイズ補正はこの2つのプロトコルに対応しています。自動更新は避け、更新前に後述のテストで互換性を確認してください。
+- **基本（端末・レイアウト）**: Linux ホスト、Python 3.11 以上、`uv`、Bash、および同一 OS ユーザーで稼働する [Tern](https://github.com/stencil-hq/tern)。動作確認済みのバージョンは `1.0.0`（87）、`1.0.1`（89）、`1.0.4`（98）、`1.0.5`（102）、`1.0.6`（103）です。レイアウト変更と端末サイズ補正には括弧内のいずれかのデーモンプロトコルが必要です。自動更新は避け、更新前に後述のテストで互換性を確認してください。
 - **ブラウザ & Easel 共同レビュー**: 接続中の Tern デスクトップクライアント（Linux ホスト＋Windows リモートクライアントの組み合わせでも動作確認済み）、`systemd --user`、動画・音声用に `ffmpeg` と `ffprobe`。
 - **3D ビューア（任意）**: Node.js と `npm`（`three` および `@pixiv/three-vrm` のローカルバンドル生成用）、クライアント側の WebGL 2 対応。
 - **リモート素材同期（任意）**: 非対話で接続できる OpenSSH、`realpath`、`rsync`。
@@ -125,7 +125,7 @@ tern_review(action="capture", slot="model3d", layer="annotated")
 
 | カテゴリ | ツール名 | 用途 |
 | --- | --- | --- |
-| **状態・構成確認** | `tern_current`, `tern_list`, `tern_inspect` | 現在のスレッドの割り当てセッション確認、セッション／ペイン一覧、タブ分割ツリー・端末サイズ・開いているファイルや URL の一括取得（端末本文は読みません）。 |
+| **状態・構成確認** | `tern_current`, `tern_list`, `tern_inspect` | 現在のスレッドの割り当てセッション確認、セッション／ペイン一覧、デーモンのプロトコル番号・タブ分割ツリー・端末サイズ・開いているファイルや URL の一括取得（端末本文は読みません）。 |
 | **シェル・プロセス** | `tern_exec`, `tern_process`, `tern_capture`, `tern_input`, `tern_keys` | 専用 Bash でのコマンド実行、前面プロセス／PID／ジョブ確認、出力の取得、対話入力や `ctrl+c` 等のキー送信。 |
 | **分割・レイアウト** | `tern_show`, `tern_split`, `tern_close_split`, `tern_layout`, `tern_workspace` | ユーザー希望時のペイン表示、名前付き分割ペインの作成と終了済みペインの整理、分割比率変更、プリセット（`monitor` / `web-debug` / `preview`）適用。 |
 | **ファイル・Web** | `tern_preview`, `tern_browser` | Tern 標準プレビューでのファイル表示（行番号指定可）、Web ページの表示・再読込・選択テキスト取得。 |

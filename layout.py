@@ -12,9 +12,10 @@ from google.protobuf.message import DecodeError
 
 import layout_wire_pb2 as pb
 
-# Advertise the subset we implement. Welcome reports the daemon's own level.
+# Advertise only the original layout subset. Welcome reports the daemon's
+# own level. Later fields (including Hello.native) are not required here.
 CLIENT_VERSION = 87
-SUPPORTED_DAEMONS = (87, 89)
+SUPPORTED_DAEMONS = (87, 89, 98, 102, 103)
 LAYOUT_ERRORS = (OSError, ValueError, RuntimeError, KeyError, DecodeError, struct.error)
 
 
@@ -77,7 +78,7 @@ def layout():
             def send(request, field):
                 return exchange(client, reader, request, field)
 
-            handshake(client, reader)
+            level = handshake(client, reader)
             snap = send(pb.Request(inspect=pb.Inspect(id=1)), "inspect")
             if snap.id != 1 or not snap.revision:
                 raise ValueError("No revisioned layout")
@@ -94,6 +95,7 @@ def layout():
                     raise RuntimeError("Layout changed concurrently; retry")
                 return result.revision
 
+            commit.protocol = level
             commit.snapshot = snap
             yield doc, commit
 
@@ -119,18 +121,41 @@ def share(node, target, fraction, axis=None):
     return True
 
 
-def arrange(doc, session, pane, mode, percent, axis, monitors):
-    spaces = [s["id"] for s in doc["spaces"] if s["name"] == session]
+def tiled_tab(doc, session, pane):
+    spaces = [s for s in doc["spaces"] if s["name"] == session]
     if len(spaces) != 1:
         raise ValueError("Missing or ambiguous session")
+    space = spaces[0]
     tabs = [
         t
         for t in doc["tabs"]
-        if t["space"] == spaces[0] and int(pane) in leaves(t["root"])
+        if t["space"] == space["id"] and int(pane) in leaves(t["root"])
     ]
     if len(tabs) != 1:
         raise ValueError("Pane is not in one tiled tab")
-    tab = tabs[0]
+    return space, tabs[0]
+
+
+def rename_tab(session, pane, title):
+    """Change only the tab label, preserving the session used for routing."""
+    try:
+        with layout() as (doc, commit):
+            space, tab = tiled_tab(doc, session, pane)
+            # Tern 1.0.6 links a new session's name to its first tab. Unlink
+            # just that tab and set its name in the same revision-checked edit.
+            if space.get("shared_tab") == tab["id"]:
+                del space["shared_tab"]
+            elif tab.get("name") == title:
+                return
+            tab["name"] = title
+            commit()
+    except UnsupportedProtocol:
+        # A title is optional. Never fall back to a potentially linked CLI rename.
+        return
+
+
+def arrange(doc, session, pane, mode, percent, axis, monitors):
+    _, tab = tiled_tab(doc, session, pane)
     root = tab["root"]
     if mode == "ratio":
         if not 10 <= percent <= 90:

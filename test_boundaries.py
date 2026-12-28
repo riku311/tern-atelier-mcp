@@ -125,7 +125,7 @@ class Boundaries(unittest.TestCase):
                 layout.receive(io.BytesIO(data))
 
     def test_supported_protocols(self):
-        for level in (87, 89):
+        for level in (87, 89, 98, 102, 103):
             with (
                 self.subTest(level=level),
                 patch("layout.socket.socket"),
@@ -139,6 +139,7 @@ class Boundaries(unittest.TestCase):
                 ) as exchange,
                 layout.layout() as (_, commit),
             ):
+                self.assertEqual(commit.protocol, level)
                 self.assertEqual(commit(), 6)
                 hello, inspect, swap = [
                     call.args[2] for call in exchange.call_args_list
@@ -148,7 +149,7 @@ class Boundaries(unittest.TestCase):
                 self.assertEqual(swap.swap.base, 5)
 
     def test_unsupported_protocol_stops_before_inspect(self):
-        for level in (0, 86, 88, 90):
+        for level in (0, 86, 88, 90, 97, 99, 100, 101, 104):
             with (
                 self.subTest(level=level),
                 patch("layout.socket.socket"),
@@ -159,6 +160,25 @@ class Boundaries(unittest.TestCase):
                 with self.assertRaises(layout.UnsupportedProtocol), layout.layout():
                     self.fail("unsupported daemon opened for editing")
                 self.assertEqual(exchange.call_count, 1)
+
+    def test_tab_title_only_unlinks_its_own_session_tab(self):
+        space = {"id": 1, "name": "T3-one", "shared_tab": 2}
+        first = {"id": 2, "space": 1, "root": {"Leaf": 3}}
+        second = {"id": 4, "space": 1, "root": {"Leaf": 5}}
+        doc = {"spaces": [space], "tabs": [first, second]}
+        with patch("layout.layout") as connection:
+            commit = connection.return_value.commit
+            connection.return_value.__enter__.return_value = (doc, commit)
+            with self.assertRaises(ValueError):
+                layout.rename_tab("T3-other", "3", "Wrong")
+            commit.assert_not_called()
+            layout.rename_tab("T3-one", "5", "Preview")
+            self.assertEqual(space["shared_tab"], 2)
+            layout.rename_tab("T3-one", "3", "Tests")
+            self.assertEqual(space, {"id": 1, "name": "T3-one"})
+            self.assertEqual([first["name"], second["name"]], ["Tests", "Preview"])
+            layout.rename_tab("T3-one", "3", "Tests")
+            self.assertEqual(commit.call_count, 2)
 
     def test_disconnect(self):
         a, b = socket.socketpair()
